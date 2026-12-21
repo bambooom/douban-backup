@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "dependencies": {
     "@notionhq/client": "^5.35.0",
