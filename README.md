@@ -18,6 +18,8 @@
 
 ## 从豆瓣 RSS 数据同步到 Notion 数据库
 
+运行 GitHub Actions 前，请在仓库 Settings → Secrets and variables → Actions 中配置 `DOUBAN_USER_ID`、`NOTION_TOKEN`，以及 `NOTION_MOVIE_DATABASE_ID`、`NOTION_MUSIC_DATABASE_ID`、`NOTION_BOOK_DATABASE_ID`、`NOTION_GAME_DATABASE_ID`、`NOTION_DRAMA_DATABASE_ID`。可以保存为 Secrets 或 Variables；`NEODB_API_TOKEN` 和 `NEODB_VISIBILITY` 是可选项。
+
 <details>
   <summary>使用油猴脚本 <code>export.user.js</code>导出的 CSV 数据样例（one row）</summary>
   <pre>
