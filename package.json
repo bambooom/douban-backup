@@ -5,7 +5,7 @@
   "exports": "./index.js",
   "type": "module",
   "scripts": {
-    "sync": "tsx src/index.ts"
+    "sync": "node --import tsx src/index.ts"
   },
   "repository": {
     "type": "git",
@@ -20,14 +20,14 @@
     "rss",
     "userscript"
   ],
-  "author": "zhuzi <nmz89825@gmail.com>",
+  "author": "zhuzi <nmz89825@qq.com>",
   "license": "MIT",
   "bugs": {
     "url": "https://github.com/bambooom/douban-backup/issues"
   },
   "homepage": "https://github.com/bambooom/douban-backup#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.22.2"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",

@@ -1,10 +1,10 @@
 import { consola } from 'consola';
 import dayjs from 'dayjs';
 import dotenv from 'dotenv';
-import { Client, type DatabaseObjectResponse } from '@notionhq/client';
+import { Client } from '@notionhq/client';
 import { type CreatePageParameters } from '@notionhq/client/build/src/api-endpoints';
 import scrapyDouban from './handle-douban';
-import { getDataSourceId, sleep, buildPropertyValue } from './utils';
+import { getDatabaseId, sleep, buildPropertyValue } from './utils';
 import { PropertyTypeMap, EMOJI } from './const';
 import DB_PROPERTIES from '../cols.json';
 import {
@@ -20,126 +20,124 @@ type EmojiRequest = Extract<CreatePageParameters['icon'], { type?: 'emoji'; }>['
 
 dotenv.config();
 
+const notionVersion = '2025-09-03';
+const notionToken = process.env.NOTION_TOKEN;
+if (!notionToken) {
+  throw new Error('NOTION_TOKEN is not set.');
+}
+
 const notion = new Client({
-  auth: process.env.NOTION_TOKEN,
-  notionVersion: '2025-09-03',
+  auth: notionToken,
+  notionVersion,
 });
 
+if (
+  typeof notion.databases?.retrieve !== 'function' ||
+  typeof notion.dataSources?.query !== 'function' ||
+  typeof notion.pages?.create !== 'function'
+) {
+  throw new Error(`Notion client is missing required APIs for version ${notionVersion}.`);
+}
 /**
- * Asynchronously handles the Notion feeds by grouping them by category and then
- * syncing the categorized feeds to the Notion database as one category corresponding
- * to one Notion database.
- *
- * @param {FeedItem[]} feeds - The array of feed items to be handled
- * @return {Promise<void>} A promise that resolves when all feeds are synced to
- * the Notion database
+ * Sync completed RSS items to their corresponding Notion databases.
  */
-export default async function handleNotion(feeds: FeedItem[]): Promise<void> {
-  const groupByCategory: Partial<Record<ItemCategory, FeedItem[]>> = feeds.reduce(
-    (acc, feed) => {
-      if (!acc[feed.category]) {
-        acc[feed.category] = [];
-      }
-      acc[feed.category]!.push(feed);
-      return acc;
-    },
-    {} as Partial<Record<ItemCategory, FeedItem[]>>,
-  );
+export async function handleNotion(feeds: FeedItem[]): Promise<void> {
+  const feedsByCategory: Partial<Record<ItemCategory, FeedItem[]>> = {};
+  for (const feed of feeds) {
+    (feedsByCategory[feed.category] ??= []).push(feed);
+  }
 
-  const AllFailedItems: FailedItem[] = [];
-
-  for (const category in groupByCategory) {
+  const failedItems: FailedItem[] = [];
+  for (const [category, categorizedFeeds] of Object.entries(feedsByCategory) as [ItemCategory, FeedItem[]][]) {
     try {
-      const categorizedFeeds = groupByCategory[category as ItemCategory] as FeedItem[];
-      const failed = await syncNotionDB(categorizedFeeds, category as ItemCategory);
-      if (failed) {
-        AllFailedItems.push(...failed);
-      }
+      failedItems.push(...(await syncNotionDB(categorizedFeeds, category) ?? []));
     } catch (error) {
-      consola.error(`Failed to handle ${category} feeds. `, error);
+      consola.error(`Failed to handle ${category} feeds.`, error);
       process.exit(1);
     }
   }
 
-  if (AllFailedItems.length) {
+  if (failedItems.length) {
     consola.warn('Failed to handle the following feeds to insert into Notion:');
-    for (const item of AllFailedItems) {
+    for (const item of failedItems) {
       consola.warn(`${item.title}: ${item.link}`);
     }
     process.exit(1);
   }
 }
 
-/**
- * Asynchronously synchronizes the Notion database with categorized feeds.
- *
- * @param {FeedItem[]} categorizedFeeds - the array of categorized feed items
- * @param {ItemCategory} category - the category of the feed items
- * @return {Promise<FailedItem[] | undefined>} an array of failed items or undefined
- */
 async function syncNotionDB(categorizedFeeds: FeedItem[], category: ItemCategory): Promise<FailedItem[] | undefined> {
   if (categorizedFeeds.length === 0) {
     consola.info(`No new ${category} feeds.`);
     return;
   }
 
-  const dataSourceId = getDataSourceId(category);
-  if (!dataSourceId) {
-    consola.warn(`No notion data source id for ${category}`);
+  const databaseId = getDatabaseId(category);
+  if (!databaseId) {
+    consola.warn(`No notion database id for ${category}`);
     return;
   }
 
   consola.start(`Handling ${category} feeds...`);
 
-  // after @notionhq sdk upgraded to v5.0.0, use dataSource instead of database
+  const database = await notion.databases.retrieve({ database_id: databaseId });
+  if (!('data_sources' in database) || database.data_sources.length === 0) {
+    throw new Error(`No data source found in Notion database ${databaseId}.`);
+  }
+  const dataSource = await notion.dataSources.retrieve({
+    data_source_id: database.data_sources[0].id,
+  });
+  if (!('properties' in dataSource)) {
+    throw new Error(`Could not retrieve properties for Notion data source ${database.data_sources[0].id}.`);
+  }
+
   const queryItems = await notion.dataSources.query({
-    data_source_id: dataSourceId,
+    data_source_id: dataSource.id,
     filter: {
       or: categorizedFeeds.map((item) => ({
         property: DB_PROPERTIES.ITEM_LINK,
-        url: {
-          contains: item.id,
-        },
+        url: { contains: item.id },
       })),
     },
   }).catch((error) => {
-    consola.error(`Failed to query ${category} database to check already inserted items. `, error);
+    consola.error(`Failed to query ${category} database to check already inserted items.`, error);
     process.exit(1);
   });
 
-  const alreadyInsertedItems = new Set(queryItems.results.map((i) => {
-    if ('properties' in i) {
-      return (i.properties[DB_PROPERTIES.ITEM_LINK] as NotionUrlPropType).url;
+  const alreadyInsertedItems = new Set(queryItems.results.map((item) => {
+    if ('properties' in item) {
+      return (item.properties[DB_PROPERTIES.ITEM_LINK] as NotionUrlPropType).url;
     }
-    return;
-  }).filter(v => v));
+    return undefined;
+  }).filter((link): link is string => Boolean(link)));
 
-  const newFeeds = categorizedFeeds.filter((item) => {
-    return !alreadyInsertedItems.has(item.link);
-  });
-
+  const newFeeds = categorizedFeeds.filter((item) => !alreadyInsertedItems.has(item.link));
   consola.info(`There are total ${newFeeds.length} new ${category} item(s) need to insert.`);
 
   const failedItems: FailedItem[] = [];
-
-  for (const newFeedItem of newFeeds) {
+  for (const feed of newFeeds) {
     try {
-      const itemData = await scrapyDouban(newFeedItem.link, category);
-      itemData[DB_PROPERTIES.ITEM_LINK] = newFeedItem.link;
-      itemData[DB_PROPERTIES.RATING] = newFeedItem.rating;
-      itemData[DB_PROPERTIES.RATING_DATE] = dayjs(newFeedItem.time).format('YYYY-MM-DD');
-      itemData[DB_PROPERTIES.COMMENTS] = newFeedItem.comment;
-      const successful = await addItemToNotion(itemData, category);
+      const itemData = await scrapyDouban(feed.link, category);
+      itemData[DB_PROPERTIES.ITEM_LINK] = feed.link;
+      itemData[DB_PROPERTIES.RATING] = feed.rating;
+      itemData[DB_PROPERTIES.RATING_DATE] = dayjs(feed.time).format('YYYY-MM-DD');
+      itemData[DB_PROPERTIES.COMMENTS] = feed.comment;
+
+      const successful = await addItemToNotion(
+        itemData,
+        category,
+        dataSource.id,
+        Object.keys(dataSource.properties),
+      );
       if (!successful) {
         failedItems.push({
-          link: newFeedItem.link,
-          title: itemData.title as string,
+          link: feed.link,
+          title: itemData[DB_PROPERTIES.NAME] as string,
         });
       }
       await sleep(1000);
-
     } catch (error) {
-      consola.error(error);
+      consola.error(`Failed to process ${feed.link}.`, error);
       continue;
     }
   }
@@ -152,90 +150,65 @@ async function syncNotionDB(categorizedFeeds: FeedItem[], category: ItemCategory
   return failedItems;
 }
 
-/**
- * Insert an item to Notion database.
- *
- * @param {object} itemData - The data of the item to be added to the Notion database.
- * @param {ItemCategory} category - The category of the item.
- * @return {boolean} Indicates whether the item was successfully added to the database.
- */
-async function addItemToNotion(itemData: {
-    [key: string]: string | string[] | number | null | undefined;
-}, category: ItemCategory): Promise<boolean> {
-  consola.start(
-    'Going to insert ',
-    itemData[DB_PROPERTIES.RATING_DATE],
-    itemData[DB_PROPERTIES.NAME]
-  );
+async function addItemToNotion(
+  itemData: Record<string, string | string[] | number | null | undefined>,
+  category: ItemCategory,
+  dataSourceId: string,
+  dataSourceProperties: string[],
+): Promise<boolean> {
+  consola.start('Going to insert ', itemData[DB_PROPERTIES.RATING_DATE], itemData[DB_PROPERTIES.NAME]);
+
   try {
     const properties: Record<string, any> = {};
     const keys = Object.keys(DB_PROPERTIES) as DB_PROPERTIES_KEYS[];
-    keys.shift(); // remove fist one NAME
-    keys.forEach((key) => {
-      if (itemData[DB_PROPERTIES[key]]) {
-        properties[DB_PROPERTIES[key]] = buildPropertyValue(
-          itemData[DB_PROPERTIES[key]],
-          PropertyTypeMap[key],
-          DB_PROPERTIES[key]
-        );
+    keys.shift();
+    for (const key of keys) {
+      const value = itemData[DB_PROPERTIES[key]];
+      if (value) {
+        properties[DB_PROPERTIES[key]] = buildPropertyValue(value, PropertyTypeMap[key], DB_PROPERTIES[key]);
       }
-    });
-
-    const dataSourceId = getDataSourceId(category);
-    if (!dataSourceId) {
-      throw new Error('No data source id found for category: ' + category);
     }
 
-    const db = await notion.dataSources.retrieve({ data_source_id: dataSourceId });
-    const columns = Object.keys(db.properties);
-    // remove cols which are not in the current database
-    const propKeys = Object.keys(properties);
-    propKeys.map((prop) => {
-      if (columns.indexOf(prop) < 0) {
-        delete properties[prop];
+    for (const property of Object.keys(properties)) {
+      if (!dataSourceProperties.includes(property)) {
+        delete properties[property];
       }
-    });
+    }
 
     const postData: CreatePageParameters = {
       parent: {
-        type: "data_source_id",
+        type: 'data_source_id',
         data_source_id: dataSourceId,
       },
       icon: {
         type: 'emoji',
         emoji: EMOJI[category] as EmojiRequest,
       },
-      // fill in properties by the format: https://developers.notion.com/reference/page#page-property-value
       properties,
     };
 
-    if (properties[DB_PROPERTIES.POSTER] || properties[DB_PROPERTIES.COVER]) {
-      // use poster for the page cover
+    const cover = properties[DB_PROPERTIES.POSTER] || properties[DB_PROPERTIES.COVER];
+    if (cover) {
       postData.cover = {
         type: 'external',
-        external: {
-          url: (properties[DB_PROPERTIES.POSTER] || properties[DB_PROPERTIES.COVER])?.files[0]?.external?.url, // cannot be empty string or null
-        },
+        external: { url: cover.files[0]?.external?.url },
       };
     }
 
     const response = await notion.pages.create(postData);
-    if (response && response.id) {
+    if (response.id) {
       consola.success(
-        itemData[DB_PROPERTIES.NAME] +
-          `[${itemData[DB_PROPERTIES.ITEM_LINK]}]` +
-          ' page inserted into Notion database.'
+        `${itemData[DB_PROPERTIES.NAME]}[${itemData[DB_PROPERTIES.ITEM_LINK]}] page inserted into Notion database.`,
       );
     }
     return true;
   } catch (error) {
     consola.error(
-      'Failed to create ' +
-        itemData[DB_PROPERTIES.NAME] +
-        `(${itemData[DB_PROPERTIES.ITEM_LINK]})` +
-        ' with error: ',
-      error
+      `Failed to create ${itemData[DB_PROPERTIES.NAME]} (${itemData[DB_PROPERTIES.ITEM_LINK]}) with error:`,
+      error,
     );
     return false;
   }
 }
+
+export default handleNotion;

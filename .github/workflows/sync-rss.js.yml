@@ -8,34 +8,34 @@ on:
   schedule:
     # https://docs.github.com/en/actions/reference/events-that-trigger-workflows#scheduled-events
     # Runs every 6 hours
-    - cron:  '0 */6 * * *'
+    - cron: '0 */6 * * *'
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
 
     strategy:
       matrix:
-        node-version: [24.x]
-        # See supported Node.js release schedule at https://nodejs.org/en/about/previous-releases
-
-    env:
-      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-      NOTION_MOVIE_DATABASE_ID: ${{ secrets.NOTION_MOVIE_DATABASE_ID }}
-      NOTION_MUSIC_DATABASE_ID: ${{ secrets.NOTION_MUSIC_DATABASE_ID }}
-      NOTION_BOOK_DATABASE_ID: ${{ secrets.NOTION_BOOK_DATABASE_ID }}
-      NOTION_GAME_DATABASE_ID: ${{ secrets.NOTION_GAME_DATABASE_ID }}
-      NOTION_DRAMA_DATABASE_ID: ${{ secrets.NOTION_DRAMA_DATABASE_ID }}
-      DOUBAN_USER_ID: ${{ secrets.DOUBAN_USER_ID }}
-      NEODB_API_TOKEN: ${{ secrets.NEODB_API_TOKEN }}
-      NEODB_VISIBILITY: ${{ vars.NEODB_VISIBILITY || '2' }}
+        node-version: [22.x]
 
     steps:
-    - uses: actions/checkout@v6
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v6
-      with:
-        node-version: ${{ matrix.node-version }}
-    - run: npm ci
-    - run: npm run sync || exit 1
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - run: npm ci --include=dev
+      - name: Sync RSS
+        run: npm run sync
+        env:
+          DOUBAN_USER_ID: ${{ secrets.DOUBAN_USER_ID || vars.DOUBAN_USER_ID }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN || vars.NOTION_TOKEN }}
+          NOTION_MOVIE_DATABASE_ID: ${{ secrets.NOTION_MOVIE_DATABASE_ID || vars.NOTION_MOVIE_DATABASE_ID }}
+          NOTION_MUSIC_DATABASE_ID: ${{ secrets.NOTION_MUSIC_DATABASE_ID || vars.NOTION_MUSIC_DATABASE_ID }}
+          NOTION_BOOK_DATABASE_ID: ${{ secrets.NOTION_BOOK_DATABASE_ID || vars.NOTION_BOOK_DATABASE_ID }}
+          NOTION_GAME_DATABASE_ID: ${{ secrets.NOTION_GAME_DATABASE_ID || vars.NOTION_GAME_DATABASE_ID }}
+          NOTION_DRAMA_DATABASE_ID: ${{ secrets.NOTION_DRAMA_DATABASE_ID || vars.NOTION_DRAMA_DATABASE_ID }}
+          NEODB_API_TOKEN: ${{ secrets.NEODB_API_TOKEN || vars.NEODB_API_TOKEN }}
+          NEODB_VISIBILITY: ${{ secrets.NEODB_VISIBILITY || vars.NEODB_VISIBILITY }}
