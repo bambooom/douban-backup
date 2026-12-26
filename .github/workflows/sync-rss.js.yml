@@ -27,4 +27,15 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - run: npm ci --include=dev
-      - run: npm run sync
+      - name: Sync RSS
+        run: npm run sync
+        env:
+          DOUBAN_USER_ID: ${{ secrets.DOUBAN_USER_ID || vars.DOUBAN_USER_ID }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN || vars.NOTION_TOKEN }}
+          NOTION_MOVIE_DATABASE_ID: ${{ secrets.NOTION_MOVIE_DATABASE_ID || vars.NOTION_MOVIE_DATABASE_ID }}
+          NOTION_MUSIC_DATABASE_ID: ${{ secrets.NOTION_MUSIC_DATABASE_ID || vars.NOTION_MUSIC_DATABASE_ID }}
+          NOTION_BOOK_DATABASE_ID: ${{ secrets.NOTION_BOOK_DATABASE_ID || vars.NOTION_BOOK_DATABASE_ID }}
+          NOTION_GAME_DATABASE_ID: ${{ secrets.NOTION_GAME_DATABASE_ID || vars.NOTION_GAME_DATABASE_ID }}
+          NOTION_DRAMA_DATABASE_ID: ${{ secrets.NOTION_DRAMA_DATABASE_ID || vars.NOTION_DRAMA_DATABASE_ID }}
+          NEODB_API_TOKEN: ${{ secrets.NEODB_API_TOKEN || vars.NEODB_API_TOKEN }}
+          NEODB_VISIBILITY: ${{ secrets.NEODB_VISIBILITY || vars.NEODB_VISIBILITY }}
